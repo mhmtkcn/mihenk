@@ -2,7 +2,22 @@
 
 Mihenk (Turkish for touchstone) is an experimental, open-source project to measure autonomous-system performance rather than rank networks by customer cone size.
 
-**Current scope (v0.2): observed RIPE Atlas root-server ICMP reachability, not overall ISP or backbone quality. No verified national champions have been published.**
+**BETA v0.3: external connectivity is the primary focus. No verified national rankings have been published.**
+
+## Mihenk Reach — inbound endpoint benchmark
+
+Compare networks in the same destination city from the same external source ASNs and time buckets, using existing RIPE Atlas anchor mesh measurements and current RIS origin verification.
+
+```sh
+python reach.py --country BR --discover --out inventory.json
+python reach.py --country BR --city "Sao Paulo" --from-countries US BR CO ES --days 7 --af 4 --out reach-v4.json
+```
+
+See [methodology and limitations](docs/reach.md). The default competitor panel is configurable via `--asns`. Missing anchors or insufficient matched evidence mean no rank. The live pilot workflow can be dispatched manually; no results are published automatically.
+
+## Legacy outbound root-server benchmark (v0.2)
+
+Retained for research, not the primary performance index.
 
 ## Quick start
 
