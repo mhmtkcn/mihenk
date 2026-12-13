@@ -1,0 +1,49 @@
+name: Reach live pilot
+on:
+  workflow_dispatch:
+    inputs:
+      country:
+        description: Destination ISO country
+        default: BR
+        type: string
+      city:
+        description: Destination city
+        default: Sao Paulo
+        type: string
+      af:
+        description: IP family
+        default: '4'
+        type: choice
+        options: ['4','6']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -v
+      - name: Discover destination coverage
+        env:
+          DEST_COUNTRY: ${{ inputs.country }}
+          DEST_CITY: ${{ inputs.city }}
+          AF: ${{ inputs.af }}
+        run: python reach.py --country "$DEST_COUNTRY" --city "$DEST_CITY" --af "$AF" --discover --out inventory.json
+      - name: Read one day of existing anchor measurements
+        env:
+          DEST_COUNTRY: ${{ inputs.country }}
+          DEST_CITY: ${{ inputs.city }}
+          AF: ${{ inputs.af }}
+        run: python reach.py --country "$DEST_COUNTRY" --city "$DEST_CITY" --af "$AF" --days 1 --from-countries US BR CO ES --sources-per-country 4 --out reach.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reach-pilot
+          path: |
+            inventory.json
+            reach.json
+          if-no-files-found: warn
