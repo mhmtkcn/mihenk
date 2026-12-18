@@ -15,6 +15,20 @@ class TestRanking(unittest.TestCase):
         meta={i:{'asn':1 if i<3 else 2,'prefix':str(i)} for i in range(6)}
         cells={(i,m,0):[([],1,1) if i<3 else ([20],0,1)]*180 for i in meta for m in TARGETS}
         self.assertTrue(all(r['rank'] is None for r in evaluate(meta,cells,0,DAY)))
+    def test_weighted_score_matches_pairwise_reference(self):
+        meta = {i: {"asn": i // 3 + 1, "prefix": str(i)} for i in range(12)}
+        latency = [10, 10, 20, 40]
+        cells = {(i, m, 0): [([latency[i // 3]], i // 3 % 2, 2)] * 180
+                 for i in meta for m in TARGETS}
+        rows = evaluate(meta, cells, 0, DAY)
+        metrics = {"median_rtt_ms": .4, "median_cell_p95_rtt_ms": .25, "mean_probe_loss_pct": .35}
+        for r in rows:
+            expected = round(100 * sum(
+                w * (sum(s[k] > r[k] for s in rows)
+                     + .5 * sum(s[k] == r[k] for s in rows if s is not r)) / (len(rows) - 1)
+                for k, w in metrics.items()), 2)
+            self.assertEqual(r["score"], expected)
+
     def test_ties(self):
         meta={i:{'asn':1 if i<3 else 2,'prefix':str(i)} for i in range(6)}
         cells={(i,m,0):[([20],0,1)]*180 for i in meta for m in TARGETS}
@@ -27,4 +41,20 @@ class TestIPv6(unittest.TestCase):
         cells={(i,m,0):[([10 if i<3 else 30],0,1)]*180 for i in meta for m in target_panel(6)}
         self.assertEqual([r['rank'] for r in evaluate(meta,cells,0,DAY,af=6)],[1,2])
         self.assertTrue(all(r['rank'] is None for r in evaluate(meta,cells,0,DAY,af=4)))
+class TestPagination(unittest.TestCase):
+    def test_loop_rejected(self):
+        from unittest.mock import patch
+        url = endpoint("probes/")
+        with patch("rank.get", return_value={"results": [1], "next": url}):
+            with self.assertRaisesRegex(ValueError, "Pagination loop"):
+                list(pages(url))
+
+    def test_relative_next_page(self):
+        from unittest.mock import patch
+        with patch("rank.get", side_effect=[
+            {"results": [1], "next": "?page=2"}, {"results": [2], "next": None}
+        ]) as get_page:
+            self.assertEqual(list(pages(endpoint("probes/"))), [1, 2])
+            self.assertEqual(get_page.call_args.args[0], BASE + "probes/?page=2")
+
 if __name__=='__main__':unittest.main()

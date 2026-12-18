@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Experimental country/ASN IPv4 or IPv6 root-reachability ranking, RIPE Atlas public data."""
-import argparse, collections, datetime as dt, json, math, statistics, time, urllib.request, urllib.parse, urllib.error, hashlib, ipaddress
+import argparse, collections, datetime as dt, json, math, statistics, time, urllib.request, urllib.parse, urllib.error, hashlib
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 BASE = 'https://atlas.ripe.net/api/v2/'
 TARGETS = {1001:'K-root',1004:'F-root',1005:'I-root',1008:'L-root'}
@@ -24,18 +25,26 @@ def get(url):
 
 def endpoint(path, **params): return BASE+path+'?'+urllib.parse.urlencode(params)
 
+def pages(url):
+    """Iterate Atlas pages, rejecting loops and unexpectedly long pagination."""
+    seen = set()
+    url = urllib.parse.urljoin(BASE, url)
+    while url:
+        if url in seen or len(seen) >= 200:
+            raise ValueError("Pagination loop or limit")
+        seen.add(url)
+        data = get(url)
+        yield from data["results"]
+        next_url = data.get("next")
+        url = urllib.parse.urljoin(url, next_url) if next_url else None
+
+
 def probes(country,af=4):
     url=endpoint('probes/',country_code=country,page_size=500,format='json'); out={}
-    while url:
-        p=get(url)
-        for x in p['results']:
-            # Include disconnected probes too: present-day status must not filter past performance.
-            if x.get('is_public') is True and x.get(f'asn_v{af}') and x.get('country_code')==country:
-                # Separate anchor measurements from ordinary volunteer probes.
-                if x.get('is_anchor'): continue
-                out[x['id']]={'asn':x[f'asn_v{af}'],'prefix':x.get(f'prefix_v{af}')}
-        url=p.get('next')
-        if url: url=urllib.parse.urljoin(BASE,url)
+    for x in pages(url):
+        # Present-day status must not filter past performance. Exclude anchors.
+        if x.get('is_public') is True and x.get(f'asn_v{af}') and x.get('country_code')==country and not x.get('is_anchor'):
+            out[x['id']]={'asn':x[f'asn_v{af}'],'prefix':x.get(f'prefix_v{af}')}
     return out
 
 def percentile(xs,q):
@@ -77,8 +86,10 @@ def fetch(country,days,cache,af=4):
                     if p not in meta or not isinstance(t,int) or not day<=t<day+DAY or r.get('af')!=af or r.get('msm_id')!=m: continue
                     k=(m,p,t)
                     if k in seen: continue
-                    seen.add(k); s=sample(r)
-                    if s is not None: cells[(p,m,day)].append(s)
+                    s=sample(r)
+                    if s is not None:
+                        seen.add(k)
+                        cells[(p,m,day)].append(s)
     return meta,cells,start,end
 
 def mean(xs):return statistics.mean(xs)
@@ -115,8 +126,13 @@ def evaluate(meta,cells,start,end,min_probes=3,min_days=None,min_prefixes=2,af=4
     # Country-relative rank percentile, tie-aware; no score if no comparator.
     pool=[r for r in results if r['status']=='eligible']; metrics={'median_rtt_ms':.40,'median_cell_p95_rtt_ms':.25,'mean_probe_loss_pct':.35}
     if len(pool)>1:
+        # Sort each metric once instead of scanning every competitor for every ASN.
+        ordered = {k: sorted(r[k] for r in pool) for k in metrics}
         for r in pool:
-            r['score']=round(100*sum(w*(sum(s[k]>r[k] for s in pool)+.5*sum(s[k]==r[k] for s in pool if s is not r))/(len(pool)-1) for k,w in metrics.items()),2)
+            r['score'] = round(100 * sum(
+                w * (len(pool) - bisect_right(ordered[k], r[k])
+                     + .5 * (bisect_right(ordered[k], r[k]) - bisect_left(ordered[k], r[k]) - 1))
+                / (len(pool) - 1) for k, w in metrics.items()), 2)
         pool.sort(key=lambda r:(-r['score'],r['asn']))
         for i,r in enumerate(pool): r['rank']=pool[i-1]['rank'] if i and r['score']==pool[i-1]['score'] else i+1
     elif pool: pool[0]['status']='no_comparator'

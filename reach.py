@@ -13,7 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from rank import BASE, DAY, get, endpoint, percentile, sample
+from rank import DAY, get, endpoint, percentile, sample, pages
 
 BUCKET = 1800
 VERSION = "0.3-reach-beta"
@@ -22,17 +22,6 @@ COMPETITORS = {
     12956: "Telxius", 52468: "Ufinet", 52320: "GlobeNet",
     37468: "Angola Cables", 174: "Cogent", 1299: "Arelion",
 }
-
-def pages(url):
-    seen = set()
-    while url:
-        url = urllib.parse.urljoin(BASE, url)
-        if url in seen or len(seen) >= 200:
-            raise ValueError("Pagination loop or limit")
-        seen.add(url)
-        data = get(url)
-        yield from data["results"]
-        url = data.get("next")
 
 def city_key(city):
     import unicodedata
